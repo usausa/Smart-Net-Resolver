@@ -1,4 +1,4 @@
-namespace Smart.Resolver;
+namespace Smart.Resolver.Internal;
 
 // Inspects the shape of a requested service type
 internal static class ServiceTypeHelper

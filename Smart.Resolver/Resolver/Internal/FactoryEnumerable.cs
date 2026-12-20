@@ -1,4 +1,4 @@
-namespace Smart.Resolver;
+namespace Smart.Resolver.Internal;
 
 using System.Collections;
 using System.Runtime.CompilerServices;

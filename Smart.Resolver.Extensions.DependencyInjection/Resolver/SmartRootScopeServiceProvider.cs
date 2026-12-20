@@ -2,6 +2,8 @@ namespace Smart.Resolver;
 
 using Microsoft.Extensions.DependencyInjection;
 
+using Smart.Resolver.Internal;
+
 internal sealed class SmartRootScopeServiceProvider : IKeyedServiceProvider, IDisposable
 {
     private readonly SmartResolver resolver;

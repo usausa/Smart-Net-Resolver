@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 using Smart.Resolver.Components;
+using Smart.Resolver.Internal;
 
 public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTracker
 {

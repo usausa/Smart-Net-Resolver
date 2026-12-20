@@ -4,23 +4,23 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
-using Smart.Collections.Concurrent;
 using Smart.ComponentModel;
 using Smart.Linq;
 using Smart.Resolver.Bindings;
 using Smart.Resolver.Handlers;
 using Smart.Resolver.Injectors;
+using Smart.Resolver.Internal;
 using Smart.Resolver.Providers;
 using Smart.Resolver.Scopes;
 
 #pragma warning disable CA1034
 public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 {
-    private readonly ThreadsafeTypeHashArrayMap<FactoryEntry> factoriesCache = [with(128)];
+    private readonly TypeHashArray<FactoryEntry> factoriesCache = new(128);
 
     private readonly TypeConstraintHashArray<FactoryEntry> factoriesCacheWithConstraint = new();
 
-    private readonly ThreadsafeTypeHashArrayMap<Action<IResolver, object>[]> injectorsCache = new();
+    private readonly TypeHashArray<Action<IResolver, object>[]> injectorsCache = new(64);
 
     private readonly Func<IResolver, object> nullFactory = static _ => default!;
 
@@ -165,8 +165,10 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 
     private bool HasBinding(Type type, bool useConstraint, object? key)
     {
+        // ReSharper disable InconsistentlySynchronizedField
         var bindings = (table.Get(type) ?? Enumerable.Empty<Binding>())
             .Concat(handlers.SelectMany(h => h.Handle(Components, table, type)));
+        // ReSharper restore InconsistentlySynchronizedField
         var filtered = useConstraint
             ? bindings.Where(b => (b.Constraint is not null) && b.Constraint.Match(b.Metadata, key))
             : bindings.Where(static b => b.Constraint is null);
@@ -305,24 +307,14 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal FactoryEntry FindFactoryEntry(Type type)
     {
-        if (!factoriesCache.TryGetValue(type, out var entry))
-        {
-            entry = factoriesCache.AddIfNotExist(type, t => CreateFactoryEntry(t, false, null, this));
-        }
-
-        return entry;
+        return factoriesCache.TryGetValue(type, out var entry) ? entry : AddFactoryEntry(this, type);
     }
 
     [SkipLocalsInit]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal FactoryEntry FindFactoryEntry(Type type, object? key)
     {
-        if (!factoriesCacheWithConstraint.TryGetValue(type, key, out var entry))
-        {
-            entry = factoriesCacheWithConstraint.AddIfNotExist(type, key, (t, p) => CreateFactoryEntry(t, true, p, this));
-        }
-
-        return entry;
+        return factoriesCacheWithConstraint.TryGetValue(type, key, out var entry) ? entry : AddFactoryEntry(this, type, key);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -332,8 +324,19 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private FactoryEntry AddFactoryEntry(IResolver resolver, Type type) =>
-        factoriesCache.AddIfNotExist(type, t => CreateFactoryEntry(t, false, null, resolver));
+    private FactoryEntry AddFactoryEntry(IResolver resolver, Type type)
+    {
+        lock (sync)
+        {
+            if (!factoriesCache.TryGetValue(type, out var entry))
+            {
+                entry = CreateFactoryEntry(type, false, null, resolver);
+                factoriesCache.Add(type, entry);
+            }
+
+            return entry;
+        }
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal FactoryEntry FindFactoryEntry(IResolver resolver, Type type, object? key)
@@ -342,101 +345,109 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private FactoryEntry AddFactoryEntry(IResolver resolver, Type type, object? key) =>
-        factoriesCacheWithConstraint.AddIfNotExist(type, key, (t, p) => CreateFactoryEntry(t, true, p, resolver));
-
-    private FactoryEntry CreateFactoryEntry(Type type, bool useConstraint, object? key, IResolver resolver)
+    private FactoryEntry AddFactoryEntry(IResolver resolver, Type type, object? key)
     {
         lock (sync)
         {
-            if (creatingEntries.Exists(x => (x.Type == type) && (x.UseConstraint == useConstraint) && Equals(x.Key, key)))
+            if (!factoriesCacheWithConstraint.TryGetValue(type, key, out var entry))
             {
-                throw new InvalidOperationException(
-                    String.Format(CultureInfo.InvariantCulture, "Circular dependency detected. type = {0}, path = {1}", type, String.Join(" -> ", creatingEntries.Select(static x => x.Type))));
+                entry = CreateFactoryEntry(type, true, key, resolver);
+                factoriesCacheWithConstraint.Add(type, key, entry);
             }
 
-            creatingEntries.Add((type, useConstraint, key));
-            try
+            return entry;
+        }
+    }
+
+    private FactoryEntry CreateFactoryEntry(Type type, bool useConstraint, object? key, IResolver resolver)
+    {
+        if (creatingEntries.Exists(x => (x.Type == type) && (x.UseConstraint == useConstraint) && Equals(x.Key, key)))
+        {
+            throw new InvalidOperationException(
+                String.Format(CultureInfo.InvariantCulture, "Circular dependency detected. type = {0}, path = {1}", type, String.Join(" -> ", creatingEntries.Select(static x => x.Type))));
+        }
+
+        creatingEntries.Add((type, useConstraint, key));
+        try
+        {
+            var closed = table.Get(type);
+            var bindings = (closed ?? Enumerable.Empty<Binding>())
+                .Concat(handlers.SelectMany(h => h.Handle(Components, table, type)))
+                .OrderBy(static b => b.Order);
+            var filtered = useConstraint
+                ? bindings.Where(b => (b.Constraint is not null) && b.Constraint.Match(b.Metadata, key))
+                : bindings.Where(b => b.Constraint is null);
+            List<Binding> bindingList = [];
+            List<Func<IResolver, object>> factoryList = [];
+            var multipleCount = 0;
+            foreach (var binding in filtered)
             {
-                var closed = table.Get(type);
-                var bindings = (closed ?? Enumerable.Empty<Binding>())
-                    .Concat(handlers.SelectMany(h => h.Handle(Components, table, type)))
-                    .OrderBy(static b => b.Order);
-                var filtered = useConstraint
-                    ? bindings.Where(b => (b.Constraint is not null) && b.Constraint.Match(b.Metadata, key))
-                    : bindings.Where(b => b.Constraint is null);
-                List<Binding> bindingList = [];
-                List<Func<IResolver, object>> factoryList = [];
-                var multipleCount = 0;
-                foreach (var binding in filtered)
+                // Skip the optional binding that cannot create the instance
+                var factory = binding.Provider.CreateFactory(this, binding, key);
+                if (factory is null)
                 {
-                    // Skip the optional binding that cannot create the instance
-                    var factory = binding.Provider.CreateFactory(this, binding, key);
-                    if (factory is null)
-                    {
-                        continue;
-                    }
-
-                    var scope = useConstraint && binding.Constraint!.IsMultiKey ? binding.Scope?.Copy(Components) : binding.Scope;
-
-                    var scopeResolver = binding.Scope is SingletonScope ? this : resolver;
-                    bindingList.Add(binding);
-                    factoryList.Add(trackDisposables
-                        ? CreateTrackedFactory(binding, factory, scope, scopeResolver)
-                        : scope is null ? factory : scope.Create(scopeResolver, factory));
-
-                    if (!useConstraint || !binding.Constraint!.IsMultiKey)
-                    {
-                        multipleCount++;
-                    }
+                    continue;
                 }
 
-                Binding[] targets = [.. bindingList];
-                Func<IResolver, object>[] factories = [.. factoryList];
+                var scope = useConstraint && binding.Constraint!.IsMultiKey ? binding.Scope?.Copy(Components) : binding.Scope;
 
-                if (targets.Length == 0)
+                var scopeResolver = binding.Scope is SingletonScope ? this : resolver;
+                bindingList.Add(binding);
+                factoryList.Add(trackDisposables
+                    ? CreateTrackedFactory(binding, factory, scope, scopeResolver)
+                    : scope is null ? factory : scope.Create(scopeResolver, factory));
+
+                if (!useConstraint || !binding.Constraint!.IsMultiKey)
                 {
-                    return new FactoryEntry(false, null, nullFactory, factories);
+                    multipleCount++;
                 }
-
-                var multiple = factories;
-                if (multipleCount != targets.Length)
-                {
-                    multiple = new Func<IResolver, object>[multipleCount];
-                    var index = 0;
-                    for (var i = 0; i < targets.Length; i++)
-                    {
-                        if (!targets[i].Constraint!.IsMultiKey)
-                        {
-                            multiple[index] = factories[i];
-                            index++;
-                        }
-                    }
-                }
-
-                var singleIndex = targets.Length - 1;
-                if (closed is not null)
-                {
-                    for (var i = targets.Length - 1; i >= 0; i--)
-                    {
-                        if (Array.IndexOf(closed, targets[i]) >= 0)
-                        {
-                            singleIndex = i;
-                            break;
-                        }
-                    }
-                }
-
-                return new FactoryEntry(
-                    true,
-                    ResolveConstant(targets[singleIndex], factories[singleIndex], resolver),
-                    factories[singleIndex],
-                    multiple);
             }
-            finally
+
+            Binding[] targets = [.. bindingList];
+            Func<IResolver, object>[] factories = [.. factoryList];
+
+            if (targets.Length == 0)
             {
-                creatingEntries.RemoveAt(creatingEntries.Count - 1);
+                return new FactoryEntry(false, null, nullFactory, factories);
             }
+
+            var multiple = factories;
+            if (multipleCount != targets.Length)
+            {
+                multiple = new Func<IResolver, object>[multipleCount];
+                var index = 0;
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    if (!targets[i].Constraint!.IsMultiKey)
+                    {
+                        multiple[index] = factories[i];
+                        index++;
+                    }
+                }
+            }
+
+            var singleIndex = targets.Length - 1;
+            if (closed is not null)
+            {
+                for (var i = targets.Length - 1; i >= 0; i--)
+                {
+                    if (Array.IndexOf(closed, targets[i]) >= 0)
+                    {
+                        singleIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            return new FactoryEntry(
+                true,
+                ResolveConstant(targets[singleIndex], factories[singleIndex], resolver),
+                factories[singleIndex],
+                multiple);
+        }
+        finally
+        {
+            creatingEntries.RemoveAt(creatingEntries.Count - 1);
         }
     }
 
@@ -507,23 +518,28 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Action<IResolver, object>[] FindInjectors(Type type)
     {
-        if (!injectorsCache.TryGetValue(type, out var actions))
-        {
-            actions = injectorsCache.AddIfNotExist(type, CreateInjectors);
-        }
-
-        return actions;
+        return injectorsCache.TryGetValue(type, out var actions) ? actions : AddInjectors(type);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Action<IResolver, object>[] FindInjectors<[DynamicallyAccessedMembers(LinkerFlags.Injection)] T>()
     {
-        if (!injectorsCache.TryGetValue(typeof(T), out var actions))
-        {
-            actions = injectorsCache.AddIfNotExist(typeof(T), CreateInjectors(typeof(T)));
-        }
+        return injectorsCache.TryGetValue(typeof(T), out var actions) ? actions : AddInjectors(typeof(T));
+    }
 
-        return actions;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Action<IResolver, object>[] AddInjectors([DynamicallyAccessedMembers(LinkerFlags.Injection)] Type type)
+    {
+        lock (sync)
+        {
+            if (!injectorsCache.TryGetValue(type, out var actions))
+            {
+                actions = CreateInjectors(type);
+                injectorsCache.Add(type, actions);
+            }
+
+            return actions;
+        }
     }
 
     private Action<IResolver, object>[] CreateInjectors([DynamicallyAccessedMembers(LinkerFlags.Injection)] Type type)
@@ -550,20 +566,23 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     {
         get
         {
-            var factoryDiagnostics = factoriesCache.Diagnostics;
-            var constraintFactoryDiagnostics = factoriesCacheWithConstraint.Diagnostics;
-            var injectorDiagnostics = injectorsCache.Diagnostics;
+            lock (sync)
+            {
+                var factoryDiagnostics = factoriesCache.Diagnostics;
+                var constraintFactoryDiagnostics = factoriesCacheWithConstraint.Diagnostics;
+                var injectorDiagnostics = injectorsCache.Diagnostics;
 
-            return new DiagnosticsInfo(
-                factoryDiagnostics.Count,
-                factoryDiagnostics.Width,
-                factoryDiagnostics.Depth,
-                constraintFactoryDiagnostics.Count,
-                constraintFactoryDiagnostics.Width,
-                constraintFactoryDiagnostics.Depth,
-                injectorDiagnostics.Count,
-                injectorDiagnostics.Width,
-                injectorDiagnostics.Depth);
+                return new DiagnosticsInfo(
+                    factoryDiagnostics.Count,
+                    factoryDiagnostics.Width,
+                    factoryDiagnostics.Depth,
+                    constraintFactoryDiagnostics.Count,
+                    constraintFactoryDiagnostics.Width,
+                    constraintFactoryDiagnostics.Depth,
+                    injectorDiagnostics.Count,
+                    injectorDiagnostics.Width,
+                    injectorDiagnostics.Depth);
+            }
         }
     }
 

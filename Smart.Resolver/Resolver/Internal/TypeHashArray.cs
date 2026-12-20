@@ -1,4 +1,4 @@
-namespace Smart.Resolver;
+namespace Smart.Resolver.Internal;
 
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -6,21 +6,25 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 
 [DebuggerDisplay("{" + nameof(Diagnostics) + "}")]
-internal sealed class TypeConstraintHashArray<T>
+internal sealed class TypeHashArray<T>
 {
-    private const int InitialSize = 64;
-
     private const int Factor = 3;
 
-    private static readonly Node EmptyNode = new(typeof(EmptyKey), null!, default!);
+    private static readonly Node EmptyNode = new(typeof(EmptyKey), default!);
 
-    private readonly Lock sync = new();
+    private readonly int initialSize;
 
-    private volatile Node[] nodes = CreateInitialTable();
+    private volatile Node[] nodes;
 
     private int depth;
 
     private int count;
+
+    public TypeHashArray(int initialSize)
+    {
+        this.initialSize = initialSize;
+        nodes = CreateInitialTable();
+    }
 
     //--------------------------------------------------------------------------------
     // Private
@@ -28,38 +32,6 @@ internal sealed class TypeConstraintHashArray<T>
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int TypeHash(Type type) => (int)(type.TypeHandle.Value >> 4);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CalculateHash(Type type, object? key)
-    {
-        unchecked
-        {
-            var hash = ((uint)TypeHash(type) ^ (uint)CalcKeyHash(key)) * 2654435761u;
-            return (int)(hash ^ (hash >> 16));
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CalcKeyHash(object? key)
-    {
-        if (key is string str)
-        {
-            var length = str.Length;
-            if (length == 0)
-            {
-                return 0;
-            }
-
-            return (length << 16) ^ (str[0] << 8) ^ (str[length >> 1] << 4) ^ str[length - 1];
-        }
-
-        if (key is null)
-        {
-            return 0;
-        }
-
-        return key.GetHashCode();
-    }
 
     private static int CalculateDepth(Node node)
     {
@@ -117,13 +89,6 @@ internal sealed class TypeConstraintHashArray<T>
         return (int)BitOperations.RoundUpToPowerOf2((uint)requestSize);
     }
 
-    private static Node[] CreateInitialTable()
-    {
-        var newNodes = new Node[InitialSize];
-        newNodes.AsSpan().Fill(EmptyNode);
-        return newNodes;
-    }
-
     private static Node FindLastNode(Node node)
     {
         while (node.Next is not null)
@@ -160,7 +125,7 @@ internal sealed class TypeConstraintHashArray<T>
 
             do
             {
-                UpdateLink(ref newNodes[CalculateHash(current.Type, current.Key) & (newNodes.Length - 1)], new Node(current.Type, current.Key, current.Value));
+                UpdateLink(ref newNodes[TypeHash(current.Type) & (newNodes.Length - 1)], new Node(current.Type, current.Value));
 
                 current = current.Next;
                 remaining--;
@@ -169,11 +134,18 @@ internal sealed class TypeConstraintHashArray<T>
         }
     }
 
+    private Node[] CreateInitialTable()
+    {
+        var newNodes = new Node[CalculateSize(initialSize)];
+        newNodes.AsSpan().Fill(EmptyNode);
+        return newNodes;
+    }
+
     private void AddNode(Node node)
     {
         var currentNodes = nodes;
 
-        var requestSize = Math.Max(InitialSize, (count + 1) * Factor);
+        var requestSize = Math.Max(initialSize, (count + 1) * Factor);
         var size = CalculateSize(requestSize);
         if (size > currentNodes.Length)
         {
@@ -182,7 +154,7 @@ internal sealed class TypeConstraintHashArray<T>
 
             RelocateNodes(newNodes, currentNodes, count);
 
-            UpdateLink(ref newNodes[CalculateHash(node.Type, node.Key) & (newNodes.Length - 1)], node);
+            UpdateLink(ref newNodes[TypeHash(node.Type) & (newNodes.Length - 1)], node);
 
             nodes = newNodes;
             depth = CalculateDepth(newNodes);
@@ -190,7 +162,7 @@ internal sealed class TypeConstraintHashArray<T>
         }
         else
         {
-            var hash = CalculateHash(node.Type, node.Key);
+            var hash = TypeHash(node.Type);
 
             UpdateLink(ref currentNodes[hash & (currentNodes.Length - 1)], node);
 
@@ -203,39 +175,18 @@ internal sealed class TypeConstraintHashArray<T>
     // Public
     //--------------------------------------------------------------------------------
 
-    public DiagnosticsInfo Diagnostics
-    {
-        get
-        {
-            lock (sync)
-            {
-                return new DiagnosticsInfo(nodes.Length, depth, count);
-            }
-        }
-    }
-
-    public void Clear()
-    {
-        lock (sync)
-        {
-            var newNodes = CreateInitialTable();
-
-            nodes = newNodes;
-            depth = 0;
-            count = 0;
-        }
-    }
+    public DiagnosticsInfo Diagnostics => new(nodes.Length, depth, count);
 
     [SkipLocalsInit]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryGetValue(Type type, object? key, [MaybeNullWhen(false)] out T value)
+    public bool TryGetValue(Type type, [MaybeNullWhen(false)] out T value)
     {
         var temp = nodes;
-        var hash = CalculateHash(type, key);
+        var hash = TypeHash(type);
         var node = temp[hash & (temp.Length - 1)];
         do
         {
-            if (node.Match(type, key))
+            if (node.Type == type)
             {
                 value = node.Value;
                 return true;
@@ -248,29 +199,7 @@ internal sealed class TypeConstraintHashArray<T>
         return false;
     }
 
-    public T AddIfNotExist(Type type, object? key, Func<Type, object?, T> valueFactory)
-    {
-        lock (sync)
-        {
-            // Double-checked locking
-            if (TryGetValue(type, key, out var currentValue))
-            {
-                return currentValue;
-            }
-
-            var value = valueFactory(type, key);
-
-            // Check if added by recursive
-            if (TryGetValue(type, key, out currentValue))
-            {
-                return currentValue;
-            }
-
-            AddNode(new Node(type, key, value));
-
-            return value;
-        }
-    }
+    public void Add(Type type, T value) => AddNode(new Node(type, value));
 
     //--------------------------------------------------------------------------------
     // Inner
@@ -285,33 +214,14 @@ internal sealed class TypeConstraintHashArray<T>
     {
         public readonly Type Type;
 
-        public readonly object? Key;
-
         public readonly T Value;
 
         public Node? Next;
 
-        public Node(Type type, object? key, T value)
+        public Node(Type type, T value)
         {
             Type = type;
-            Key = key;
             Value = value;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool Match(Type type, object? key)
-        {
-            if (Type != type)
-            {
-                return false;
-            }
-
-            if (Key is null)
-            {
-                return key is null;
-            }
-
-            return Key.Equals(key);
         }
     }
 #pragma warning restore SA1401

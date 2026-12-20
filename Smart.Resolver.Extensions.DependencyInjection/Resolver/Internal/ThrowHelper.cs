@@ -1,4 +1,4 @@
-namespace Smart.Resolver;
+namespace Smart.Resolver.Internal;
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
