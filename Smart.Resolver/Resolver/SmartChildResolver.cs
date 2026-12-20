@@ -13,7 +13,7 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
 
     private readonly SmartResolver resolver;
 
-    private readonly ContainerSlot slot;
+    private ContainerSlot slot;
 
     private int disposed;
 
@@ -41,8 +41,10 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
             return;
         }
 
-        slot.Clear();
-        pool ??= slot;
+        var current = slot;
+        slot = ContainerSlot.Disposed;
+        current.Clear();
+        pool ??= current;
     }
 
     void IDisposableTracker.TrackDisposable(IDisposable disposable) => slot.AddDisposable(disposable);

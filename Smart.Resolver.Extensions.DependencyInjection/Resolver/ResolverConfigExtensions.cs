@@ -41,7 +41,6 @@ public static class ResolverConfigExtensions
                     config
                         .Bind(descriptor.ServiceType)
                         .ToConstant(descriptor.KeyedImplementationInstance)
-                        .ConfigureScope(descriptor.Lifetime)
                         .Constraint(constraint);
                 }
             }
@@ -65,8 +64,7 @@ public static class ResolverConfigExtensions
                 {
                     config
                         .Bind(descriptor.ServiceType)
-                        .ToConstant(descriptor.ImplementationInstance)
-                        .ConfigureScope(descriptor.Lifetime);
+                        .ToConstant(descriptor.ImplementationInstance);
                 }
             }
         }

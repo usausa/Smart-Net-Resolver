@@ -83,6 +83,12 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
             return;
         }
 
+        lock (sync)
+        {
+            factoriesCache.Clear();
+            factoriesCacheWithConstraint.Clear();
+        }
+
         var list = disposables;
         if (list is not null)
         {
@@ -328,6 +334,11 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     {
         lock (sync)
         {
+            if (disposed == 1)
+            {
+                ThrowHelper.ThrowObjectDisposed();
+            }
+
             if (!factoriesCache.TryGetValue(type, out var entry))
             {
                 entry = CreateFactoryEntry(type, false, null, resolver);
@@ -349,6 +360,11 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
     {
         lock (sync)
         {
+            if (disposed == 1)
+            {
+                ThrowHelper.ThrowObjectDisposed();
+            }
+
             if (!factoriesCacheWithConstraint.TryGetValue(type, key, out var entry))
             {
                 entry = CreateFactoryEntry(type, true, key, resolver);

@@ -227,6 +227,13 @@ internal sealed class TypeConstraintHashArray<T>
 
     public void Add(Type type, object? key, T value) => AddNode(new Node(type, key, value));
 
+    public void Clear()
+    {
+        nodes = CreateInitialTable();
+        depth = 0;
+        count = 0;
+    }
+
     //--------------------------------------------------------------------------------
     // Inner
     //--------------------------------------------------------------------------------

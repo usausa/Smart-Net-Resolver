@@ -201,6 +201,13 @@ internal sealed class TypeHashArray<T>
 
     public void Add(Type type, T value) => AddNode(new Node(type, value));
 
+    public void Clear()
+    {
+        nodes = CreateInitialTable();
+        depth = 0;
+        count = 0;
+    }
+
     //--------------------------------------------------------------------------------
     // Inner
     //--------------------------------------------------------------------------------

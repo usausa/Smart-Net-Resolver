@@ -6,6 +6,8 @@ using Smart.Resolver.Providers;
 
 public sealed class SingletonScope : IScope, IDisposable
 {
+    private readonly ComponentContainer container;
+
     private object? value;
 
     private Func<IResolver, object>? objectFactory;
@@ -14,7 +16,7 @@ public sealed class SingletonScope : IScope, IDisposable
 
     public SingletonScope(ComponentContainer components)
     {
-        components.Get<DisposableStorage>().Add(this);
+        container = components;
     }
 
     public void Dispose()
@@ -41,6 +43,7 @@ public sealed class SingletonScope : IScope, IDisposable
         if (objectFactory is null)
         {
             value = factory(resolver);
+            container.Get<DisposableStorage>().Add(this);
             var holder = new SingletonHolder(value);
             objectFactory = holder.Resolve;
         }

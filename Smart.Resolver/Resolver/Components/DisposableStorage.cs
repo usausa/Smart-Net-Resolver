@@ -1,7 +1,5 @@
 namespace Smart.Resolver.Components;
 
-using System.Runtime.InteropServices;
-
 public sealed class DisposableStorage : IDisposable
 {
     private readonly List<IDisposable> disposables = [];
@@ -13,9 +11,9 @@ public sealed class DisposableStorage : IDisposable
 
     public void Dispose()
     {
-        foreach (var disposable in CollectionsMarshal.AsSpan(disposables))
+        for (var i = disposables.Count - 1; i >= 0; i--)
         {
-            disposable.Dispose();
+            disposables[i].Dispose();
         }
 
         disposables.Clear();

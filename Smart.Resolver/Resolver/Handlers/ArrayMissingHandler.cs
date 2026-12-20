@@ -52,12 +52,12 @@ public sealed class ArrayMissingHandler : IMissingHandler
             if (candidate.Constraint is null)
             {
                 any = true;
-                useSingleton &= candidate.Scope is SingletonScope;
+                useSingleton &= IsSingleton(candidate);
             }
             else
             {
                 anyKeyed = true;
-                useSingletonKeyed &= candidate.Scope is SingletonScope;
+                useSingletonKeyed &= IsSingleton(candidate);
             }
         }
 
@@ -84,4 +84,7 @@ public sealed class ArrayMissingHandler : IMissingHandler
         ];
 #pragma warning restore CA2000
     }
+
+    private static bool IsSingleton(Binding binding) =>
+        (binding.Scope is SingletonScope) || ((binding.Scope is null) && (binding.Provider is IConstantSource));
 }

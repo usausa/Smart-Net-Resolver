@@ -3,13 +3,32 @@ namespace Smart.Resolver.Components;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+using Smart.Resolver.Internal;
+
 internal sealed class ContainerSlot
 {
+    public static readonly ContainerSlot Disposed = new(true);
+
     private readonly Lock sync = new();
 
-    private object?[] entries = new object?[8];
+    private readonly bool isDisposed;
+
+    private object?[] entries;
 
     private List<IDisposable>? disposables;
+
+    private List<IDisposable>? entryDisposables;
+
+    public ContainerSlot()
+    {
+        entries = new object?[8];
+    }
+
+    private ContainerSlot(bool isDisposed)
+    {
+        this.isDisposed = isDisposed;
+        entries = [];
+    }
 
     [SkipLocalsInit]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
@@ -20,22 +39,28 @@ internal sealed class ContainerSlot
             var entriesLocal = entries;
             if ((uint)index < (uint)entriesLocal.Length)
             {
-                ref var slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entriesLocal), index);
-                var obj = slot;
+                var obj = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entriesLocal), index);
                 if (obj is null)
                 {
                     obj = factory(resolver);
-                    slot = obj;
+                    entries[index] = obj;
+                    AddEntryDisposable(obj);
                 }
 
                 return obj;
             }
             else
             {
+                if (isDisposed)
+                {
+                    ThrowHelper.ThrowObjectDisposed();
+                }
+
                 Grow(index);
 
                 var obj = factory(resolver);
                 entries[index] = obj;
+                AddEntryDisposable(obj);
 
                 return obj;
             }
@@ -49,11 +74,29 @@ internal sealed class ContainerSlot
         entries = newEntries;
     }
 
+    private void AddEntryDisposable(object obj)
+    {
+        if (obj is IDisposable disposable)
+        {
+            entryDisposables ??= [];
+            entryDisposables.Add(disposable);
+        }
+    }
+
     public void AddDisposable(IDisposable disposable)
     {
         lock (sync)
         {
-            disposables ??= [];
+            if (disposables is null)
+            {
+                if (isDisposed)
+                {
+                    ThrowHelper.ThrowObjectDisposed();
+                }
+
+                disposables = [];
+            }
+
             disposables.Add(disposable);
         }
     }
@@ -74,9 +117,15 @@ internal sealed class ContainerSlot
                 list.Clear();
             }
 
-            foreach (var entry in entries.AsSpan())
+            var entryList = entryDisposables;
+            if (entryList is not null)
             {
-                (entry as IDisposable)?.Dispose();
+                for (var i = entryList.Count - 1; i >= 0; i--)
+                {
+                    entryList[i].Dispose();
+                }
+
+                entryList.Clear();
             }
 
             entries.AsSpan().Clear();

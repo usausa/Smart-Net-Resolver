@@ -68,6 +68,28 @@ public sealed class DisposalTrackingTests
     }
 
     [Fact]
+    public void TransientOfDisposedChildIsNotTrackedByNextChild()
+    {
+        var config = new ResolverConfig();
+        config.UseOption(new ResolverOption { DisposalTracking = true });
+        config.Bind<DisposeCallback>().ToSelf().InSingletonScope();
+        config.Bind<TrackedObject>().ToSelf().InTransientScope();
+
+        using var resolver = config.ToResolver();
+        var callback = resolver.Get<DisposeCallback>();
+        var child1 = resolver.CreateChildResolver();
+        child1.Dispose();
+        var child2 = resolver.CreateChildResolver();
+
+        Assert.Throws<ObjectDisposedException>(child1.Get<TrackedObject>);
+
+        var count = callback.Disposed.Count;
+        child2.Dispose();
+
+        Assert.Equal(count, callback.Disposed.Count);
+    }
+
+    [Fact]
     public void CallbackFactoryDisposableTracked()
     {
         var config = new ResolverConfig();

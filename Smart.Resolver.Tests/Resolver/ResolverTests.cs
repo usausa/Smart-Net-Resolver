@@ -137,6 +137,20 @@ public sealed class ResolverTests
         Assert.IsType<MultipleService3>(objects[2]);
     }
 
+    [Fact]
+    public void ArrayOfConstantsAndSingletonsAreSame()
+    {
+        var config = new ResolverConfig().UseArrayBinding();
+        config.Bind<IMultipleService>().ToConstant(new MultipleService1());
+        config.Bind<IMultipleService>().To<MultipleService2>().InSingletonScope();
+
+        using var resolver = config.ToResolver();
+        var first = resolver.Get<IEnumerable<IMultipleService>>();
+        var second = resolver.Get<IEnumerable<IMultipleService>>();
+
+        Assert.Same(first, second);
+    }
+
     public interface IMultipleService
     {
         void Execute();

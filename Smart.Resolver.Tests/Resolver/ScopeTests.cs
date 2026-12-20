@@ -94,6 +94,28 @@ public sealed class ScopeTests
     }
 
     [Fact]
+    public void ObjectInContainerScopeIsCreatedOnceWhenDependencyGrowsSlot()
+    {
+        var config = new ResolverConfig();
+        config.Bind<GrowConsumer>().ToSelf().InContainerScope();
+        config.Bind<SimpleObject>().ToSelf().InContainerScope();
+        for (var i = 0; i < 16; i++)
+        {
+            config.Bind<Service>().ToSelf().InContainerScope();
+        }
+
+        config.Bind<GrowDependency>().ToSelf().InContainerScope();
+
+        using var resolver = config.ToResolver();
+        using var child = resolver.CreateChildResolver();
+        child.Get<SimpleObject>();
+        var obj1 = child.Get<GrowConsumer>();
+        var obj2 = child.Get<GrowConsumer>();
+
+        Assert.Same(obj1, obj2);
+    }
+
+    [Fact]
     public void ObjectInCustomScope()
     {
         var config = new ResolverConfig();
@@ -135,6 +157,144 @@ public sealed class ScopeTests
         child.Dispose();
 
         Assert.Equal(1, obj.DisposeCount);
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeIsNotResolvedFromDisposedChildResolver()
+    {
+        var config = new ResolverConfig();
+        config.Bind<SimpleObject>().ToSelf().InContainerScope();
+
+        using var resolver = config.ToResolver();
+        var child1 = resolver.CreateChildResolver();
+        var obj1 = child1.Get<SimpleObject>();
+        child1.Dispose();
+        using var child2 = resolver.CreateChildResolver();
+        var obj2 = child2.Get<SimpleObject>();
+
+        Assert.Throws<ObjectDisposedException>(child1.Get<SimpleObject>);
+        Assert.NotSame(obj1, obj2);
+        Assert.Same(obj2, child2.Get<SimpleObject>());
+    }
+
+    [Fact]
+    public void ObjectIsNotResolvedFromDisposedResolver()
+    {
+        var config = new ResolverConfig();
+        config.Bind<DisposeTrackingObject>().ToSelf().InSingletonScope();
+        config.Bind<SimpleObject>().ToSelf().InTransientScope();
+
+        var resolver = config.ToResolver();
+        resolver.Get<DisposeTrackingObject>();
+        resolver.Get<SimpleObject>();
+        resolver.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(resolver.Get<DisposeTrackingObject>);
+        Assert.Throws<ObjectDisposedException>(resolver.Get<SimpleObject>);
+    }
+
+    [Fact]
+    public void ObjectIsNotResolvedFromChildOfDisposedResolver()
+    {
+        var config = new ResolverConfig();
+        config.Bind<SimpleObject>().ToSelf().InContainerScope();
+
+        var resolver = config.ToResolver();
+        using var child = resolver.CreateChildResolver();
+        child.Get<SimpleObject>();
+        resolver.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(child.Get<SimpleObject>);
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeAreDisposedInReverseCreationOrder()
+    {
+        var order = new DisposeOrder();
+        var config = new ResolverConfig();
+        config.Bind<DisposeOrder>().ToConstant(order);
+        config.Bind<OrderedDependency>().ToSelf().InContainerScope();
+        config.Bind<OrderedConsumer>().ToSelf().InContainerScope();
+
+        using var resolver = config.ToResolver();
+        var child = resolver.CreateChildResolver();
+        var consumer = child.Get<OrderedConsumer>();
+        child.Dispose();
+
+        Assert.Equal([consumer, consumer.Dependency], order.Disposed);
+    }
+
+    [Fact]
+    public void ObjectInSingletonScopeAreDisposedInReverseCreationOrder()
+    {
+        var order = new DisposeOrder();
+        var config = new ResolverConfig();
+        config.Bind<DisposeOrder>().ToConstant(order);
+        config.Bind<OrderedDependency>().ToSelf().InSingletonScope();
+        config.Bind<OrderedConsumer>().ToSelf().InSingletonScope();
+
+        var resolver = config.ToResolver();
+        var consumer = resolver.Get<OrderedConsumer>();
+        resolver.Dispose();
+
+        Assert.Equal([consumer, consumer.Dependency], order.Disposed);
+    }
+
+    public sealed class DisposeOrder
+    {
+        private readonly List<object> disposed = [];
+
+        public IReadOnlyList<object> Disposed => disposed;
+
+        public void Add(object instance)
+        {
+            disposed.Add(instance);
+        }
+    }
+
+    public sealed class OrderedDependency : IDisposable
+    {
+        private readonly DisposeOrder order;
+
+        public OrderedDependency(DisposeOrder order)
+        {
+            this.order = order;
+        }
+
+        public void Dispose()
+        {
+            order.Add(this);
+        }
+    }
+
+    public sealed class OrderedConsumer : IDisposable
+    {
+        private readonly DisposeOrder order;
+
+        public OrderedDependency Dependency { get; }
+
+        public OrderedConsumer(DisposeOrder order, OrderedDependency dependency)
+        {
+            this.order = order;
+            Dependency = dependency;
+        }
+
+        public void Dispose()
+        {
+            order.Add(this);
+        }
+    }
+
+    public sealed class GrowDependency;
+
+    public sealed class GrowConsumer
+    {
+        public GrowDependency Dependency { get; }
+
+        public GrowConsumer(GrowDependency dependency)
+        {
+            Dependency = dependency;
+        }
     }
 
     public sealed class DisposeTrackingObject : IDisposable
