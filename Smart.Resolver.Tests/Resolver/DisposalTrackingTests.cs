@@ -226,6 +226,46 @@ public sealed class DisposalTrackingTests
         }
     }
 
+    [Fact]
+    public void TransientAndComponentsDisposedWhenOneThrowsOnResolverDispose()
+    {
+        var config = new ResolverConfig();
+        config.UseOption(new ResolverOption { DisposalTracking = true });
+        config.Components.Add<DisposableComponent>();
+        config.Bind<DisposeCallback>().ToSelf().InSingletonScope();
+        config.Bind<TrackedObject>().ToSelf().InTransientScope();
+        config.Bind<ThrowingObject>().ToSelf().InTransientScope();
+
+        var resolver = config.ToResolver();
+        var component = resolver.Components.Get<DisposableComponent>();
+        var callback = resolver.Get<DisposeCallback>();
+        var first = resolver.Get<TrackedObject>();
+        var middle = resolver.Get<ThrowingObject>();
+        var last = resolver.Get<TrackedObject>();
+
+        Assert.Throws<InvalidOperationException>(resolver.Dispose);
+        Assert.Equal([last, middle, first], callback.Disposed);
+        Assert.True(component.Disposed);
+    }
+
+    [Fact]
+    public void LaterExceptionThrownWhenTwoThrowOnChildDispose()
+    {
+        var config = new ResolverConfig();
+        config.UseOption(new ResolverOption { DisposalTracking = true });
+        config.Bind<DisposeCallback>().ToSelf().InSingletonScope();
+        config.Bind<ThrowingObject>().ToSelf().InContainerScope();
+        config.Bind<ThrowingConsumer>().ToSelf().InTransientScope();
+
+        using var resolver = config.ToResolver();
+        var callback = resolver.Get<DisposeCallback>();
+        var child = resolver.CreateChildResolver();
+        var consumer = child.Get<ThrowingConsumer>();
+
+        Assert.Throws<InvalidOperationException>(child.Dispose);
+        Assert.Equal([consumer, consumer.Dependency], callback.Disposed);
+    }
+
     public sealed class DisposeCallback
     {
         private readonly List<object> disposed = [];
@@ -275,6 +315,51 @@ public sealed class DisposalTrackingTests
         public TrackedConsumer(IDisposable dependency)
         {
             Dependency = dependency;
+        }
+    }
+
+    public sealed class ThrowingObject : IDisposable
+    {
+        private readonly DisposeCallback callback;
+
+        public ThrowingObject(DisposeCallback callback)
+        {
+            this.callback = callback;
+        }
+
+        public void Dispose()
+        {
+            callback.Add(this);
+            throw new InvalidOperationException();
+        }
+    }
+
+    public sealed class ThrowingConsumer : IDisposable
+    {
+        private readonly DisposeCallback callback;
+
+        public ThrowingObject Dependency { get; }
+
+        public ThrowingConsumer(DisposeCallback callback, ThrowingObject dependency)
+        {
+            this.callback = callback;
+            Dependency = dependency;
+        }
+
+        public void Dispose()
+        {
+            callback.Add(this);
+            throw new NotSupportedException();
+        }
+    }
+
+    public sealed class DisposableComponent : IDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public void Dispose()
+        {
+            Disposed = true;
         }
     }
 }

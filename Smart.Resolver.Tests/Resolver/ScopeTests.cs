@@ -240,6 +240,45 @@ public sealed class ScopeTests
         Assert.Equal([consumer, consumer.Dependency], order.Disposed);
     }
 
+    [Fact]
+    public void ObjectInContainerScopeAreDisposedWhenOneThrows()
+    {
+        var order = new DisposeOrder();
+        var config = new ResolverConfig();
+        config.Bind<DisposeOrder>().ToConstant(order);
+        config.Bind<OrderedDependency>().ToSelf().InContainerScope();
+        config.Bind<ThrowingObject>().ToSelf().InContainerScope();
+        config.Bind<OrderedConsumer>().ToSelf().InContainerScope();
+
+        using var resolver = config.ToResolver();
+        var child = resolver.CreateChildResolver();
+        var first = child.Get<OrderedDependency>();
+        var middle = child.Get<ThrowingObject>();
+        var last = child.Get<OrderedConsumer>();
+
+        Assert.Throws<InvalidOperationException>(child.Dispose);
+        Assert.Equal([last, middle, first], order.Disposed);
+    }
+
+    [Fact]
+    public void ObjectInSingletonScopeAreDisposedWhenOneThrows()
+    {
+        var order = new DisposeOrder();
+        var config = new ResolverConfig();
+        config.Bind<DisposeOrder>().ToConstant(order);
+        config.Bind<OrderedDependency>().ToSelf().InSingletonScope();
+        config.Bind<ThrowingObject>().ToSelf().InSingletonScope();
+        config.Bind<OrderedConsumer>().ToSelf().InSingletonScope();
+
+        var resolver = config.ToResolver();
+        var first = resolver.Get<OrderedDependency>();
+        var middle = resolver.Get<ThrowingObject>();
+        var last = resolver.Get<OrderedConsumer>();
+
+        Assert.Throws<InvalidOperationException>(resolver.Dispose);
+        Assert.Equal([last, middle, first], order.Disposed);
+    }
+
     public sealed class DisposeOrder
     {
         private readonly List<object> disposed = [];
@@ -282,6 +321,22 @@ public sealed class ScopeTests
         public void Dispose()
         {
             order.Add(this);
+        }
+    }
+
+    public sealed class ThrowingObject : IDisposable
+    {
+        private readonly DisposeOrder order;
+
+        public ThrowingObject(DisposeOrder order)
+        {
+            this.order = order;
+        }
+
+        public void Dispose()
+        {
+            order.Add(this);
+            throw new InvalidOperationException();
         }
     }
 

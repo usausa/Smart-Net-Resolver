@@ -140,6 +140,73 @@ public sealed class DisposalTests
         Assert.Same(first, second);
     }
 
+    [Fact]
+    public void SingletonServiceIsDisposedWhenRootScopeDisposalThrows()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<DisposableService>();
+        services.AddScoped<ThrowingService>();
+        var provider = CreateServiceProvider(services);
+        var singleton = provider.GetRequiredService<DisposableService>();
+        provider.GetRequiredService<ThrowingService>();
+
+        Assert.Throws<InvalidOperationException>(((IDisposable)provider).Dispose);
+        Assert.True(singleton.Disposed);
+    }
+
+    [Fact]
+    public void SingletonServiceResolvedThroughFactoryIsDisposedOnce()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<CountingService>();
+        services.AddSingleton<ICountingService>(static sp => sp.GetRequiredService<CountingService>());
+        var provider = CreateServiceProvider(services);
+        var service = provider.GetRequiredService<CountingService>();
+        provider.GetRequiredService<ICountingService>();
+        ((IDisposable)provider).Dispose();
+
+        Assert.Equal(1, service.DisposeCount);
+    }
+
+    [Fact]
+    public void ScopedServiceResolvedThroughFactoryIsDisposedOnce()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<CountingService>();
+        services.AddScoped<ICountingService>(static sp => sp.GetRequiredService<CountingService>());
+        var provider = CreateServiceProvider(services);
+        var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<CountingService>();
+        scope.ServiceProvider.GetRequiredService<ICountingService>();
+        scope.Dispose();
+
+        Assert.Equal(1, service.DisposeCount);
+    }
+
+    [Fact]
+    public void ManyScopedServicesResolvedThroughFactoriesAreDisposedOnce()
+    {
+        var services = new ServiceCollection();
+        for (var i = 0; i < 40; i++)
+        {
+            services.AddKeyedScoped<CountingService>(i);
+            services.AddKeyedScoped<ICountingService>(i, static (sp, key) => sp.GetRequiredKeyedService<CountingService>(key));
+        }
+
+        var provider = CreateServiceProvider(services);
+        var scope = provider.CreateScope();
+        List<CountingService> instances = [];
+        for (var i = 0; i < 40; i++)
+        {
+            instances.Add(scope.ServiceProvider.GetRequiredKeyedService<CountingService>(i));
+            scope.ServiceProvider.GetRequiredKeyedService<ICountingService>(i);
+        }
+
+        scope.Dispose();
+
+        Assert.All(instances, static x => Assert.Equal(1, x.DisposeCount));
+    }
+
     private static IServiceProvider CreateServiceProvider(IServiceCollection services) =>
         CreateServiceProvider(services, new SmartServiceProviderOption());
 
@@ -165,6 +232,29 @@ public sealed class DisposalTests
         public void Dispose()
         {
             Disposed = true;
+        }
+    }
+
+    public sealed class ThrowingService : IDisposable
+    {
+        public void Dispose()
+        {
+            throw new InvalidOperationException();
+        }
+    }
+
+    public interface ICountingService
+    {
+        int DisposeCount { get; }
+    }
+
+    public sealed class CountingService : ICountingService, IDisposable
+    {
+        public int DisposeCount { get; private set; }
+
+        public void Dispose()
+        {
+            DisposeCount++;
         }
     }
 

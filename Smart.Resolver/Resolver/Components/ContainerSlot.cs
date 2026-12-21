@@ -15,9 +15,9 @@ internal sealed class ContainerSlot
 
     private object?[] entries;
 
-    private List<IDisposable>? disposables;
+    private List<IDisposable?>? disposables;
 
-    private List<IDisposable>? entryDisposables;
+    private List<IDisposable?>? entryDisposables;
 
     public ContainerSlot()
     {
@@ -105,30 +105,15 @@ internal sealed class ContainerSlot
     {
         lock (sync)
         {
-            var list = disposables;
-            if (list is not null)
+            try
             {
                 // Reverse creation order, before container-scoped instances
-                for (var i = list.Count - 1; i >= 0; i--)
-                {
-                    list[i].Dispose();
-                }
-
-                list.Clear();
+                DisposableHelper.DisposeDistinct(disposables, entryDisposables);
             }
-
-            var entryList = entryDisposables;
-            if (entryList is not null)
+            finally
             {
-                for (var i = entryList.Count - 1; i >= 0; i--)
-                {
-                    entryList[i].Dispose();
-                }
-
-                entryList.Clear();
+                entries.AsSpan().Clear();
             }
-
-            entries.AsSpan().Clear();
         }
     }
 }

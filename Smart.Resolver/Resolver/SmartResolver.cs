@@ -36,7 +36,7 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 
     private readonly bool trackDisposables;
 
-    private List<IDisposable>? disposables;
+    private List<IDisposable?>? disposables;
 
     private int disposed;
 
@@ -89,21 +89,21 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
             factoriesCacheWithConstraint.Clear();
         }
 
-        var list = disposables;
-        if (list is not null)
+        try
         {
-            lock (list)
+            var list = disposables;
+            if (list is not null)
             {
-                for (var i = list.Count - 1; i >= 0; i--)
+                lock (list)
                 {
-                    list[i].Dispose();
+                    DisposableHelper.DisposeDistinct(list);
                 }
-
-                list.Clear();
             }
         }
-
-        Components.Dispose();
+        finally
+        {
+            Components.Dispose();
+        }
     }
 
     void IDisposableTracker.TrackDisposable(IDisposable disposable) => TrackDisposable(disposable);
@@ -113,7 +113,7 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
         var list = Volatile.Read(ref disposables);
         if (list is null)
         {
-            var created = new List<IDisposable>();
+            var created = new List<IDisposable?>();
             list = Interlocked.CompareExchange(ref disposables, created, null) ?? created;
         }
 

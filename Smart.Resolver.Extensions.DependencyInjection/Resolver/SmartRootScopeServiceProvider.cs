@@ -18,8 +18,14 @@ internal sealed class SmartRootScopeServiceProvider : IKeyedServiceProvider, IDi
 
     public void Dispose()
     {
-        rootScope.Dispose();
-        resolver.Dispose();
+        try
+        {
+            rootScope.Dispose();
+        }
+        finally
+        {
+            resolver.Dispose();
+        }
     }
 
     public object GetService(Type serviceType)
