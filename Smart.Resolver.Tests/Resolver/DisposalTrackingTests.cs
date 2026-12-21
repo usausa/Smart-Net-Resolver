@@ -330,7 +330,9 @@ public sealed class DisposalTrackingTests
         public void Dispose()
         {
             callback.Add(this);
+#pragma warning disable CA1065
             throw new InvalidOperationException();
+#pragma warning restore CA1065
         }
     }
 
@@ -349,7 +351,9 @@ public sealed class DisposalTrackingTests
         public void Dispose()
         {
             callback.Add(this);
+#pragma warning disable CA1065
             throw new NotSupportedException();
+#pragma warning restore CA1065
         }
     }
 

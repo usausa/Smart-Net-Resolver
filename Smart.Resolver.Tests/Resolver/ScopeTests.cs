@@ -336,7 +336,9 @@ public sealed class ScopeTests
         public void Dispose()
         {
             order.Add(this);
+#pragma warning disable CA1065
             throw new InvalidOperationException();
+#pragma warning restore CA1065
         }
     }
 

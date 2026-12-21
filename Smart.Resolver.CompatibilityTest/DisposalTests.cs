@@ -239,7 +239,9 @@ public sealed class DisposalTests
     {
         public void Dispose()
         {
+#pragma warning disable CA1065
             throw new InvalidOperationException();
+#pragma warning restore CA1065
         }
     }
 
