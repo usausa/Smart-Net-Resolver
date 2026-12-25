@@ -5,13 +5,18 @@ using Smart.Resolver.Components;
 
 public sealed class ContainerScope : IScope
 {
-    private readonly int index = ContainerIndexManager.Acquire();
+    private readonly int index;
+
+    public ContainerScope(ComponentContainer components)
+    {
+        index = components.Get<ContainerIndexManager>().Acquire();
+    }
 
     public bool TransferDisposal() => false;
 
     public IScope Copy(ComponentContainer components)
     {
-        return new ContainerScope();
+        return new ContainerScope(components);
     }
 
     public Func<IResolver, object> Create(IResolver resolver, Func<IResolver, object> factory)

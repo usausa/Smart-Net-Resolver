@@ -94,7 +94,7 @@ public sealed class BindingBuilder<T> : IBindingFactory, IBindingToInConstraintW
 
     public IBindingConstraintWithSyntax InContainerScope()
     {
-        InScope(static _ => new ContainerScope());
+        InScope(static c => new ContainerScope(c));
         return this;
     }
 

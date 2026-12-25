@@ -1,16 +1,8 @@
 namespace Smart.Resolver.Components;
 
-internal static class ContainerIndexManager
+public sealed class ContainerIndexManager
 {
-    private static readonly Lock Sync = new();
+    private int index = -1;
 
-    private static int index;
-
-    public static int Acquire()
-    {
-        lock (Sync)
-        {
-            return index++;
-        }
-    }
+    public int Acquire() => Interlocked.Increment(ref index);
 }

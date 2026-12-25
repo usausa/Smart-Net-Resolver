@@ -1,6 +1,7 @@
 namespace Smart.Resolver;
 
 using Smart.ComponentModel;
+using Smart.Resolver.Constraints;
 using Smart.Resolver.Mocks;
 using Smart.Resolver.Scopes;
 
@@ -113,6 +114,79 @@ public sealed class ScopeTests
         var obj2 = child.Get<GrowConsumer>();
 
         Assert.Same(obj1, obj2);
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeDoesNotGrowSlotWhenOtherResolversAreCreated()
+    {
+        var config = new ResolverConfig();
+        config.Bind<SimpleObject>().ToSelf().InContainerScope();
+        for (var i = 0; i < 1000; i++)
+        {
+            config.ToResolver().Dispose();
+        }
+
+        using var resolver = config.ToResolver();
+        var children = Enumerable.Repeat(resolver, 8).Select(static x => x.CreateChildResolver()).ToArray();
+        var allocated = children.Min(static x =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            x.Get<SimpleObject>();
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        });
+
+        Assert.InRange(allocated, 0, 99);
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeOfDifferentResolverAreIndependent()
+    {
+        var config1 = new ResolverConfig();
+        config1.Bind<SimpleObject>().ToSelf().InContainerScope();
+        var config2 = new ResolverConfig();
+        config2.Bind<Service>().ToSelf().InContainerScope();
+
+        using var resolver1 = config1.ToResolver();
+        using var resolver2 = config2.ToResolver();
+        var child1 = resolver1.CreateChildResolver();
+        child1.Get<SimpleObject>();
+        child1.Dispose();
+        using var child2 = resolver2.CreateChildResolver();
+
+        Assert.IsType<Service>(child2.Get<Service>());
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeIsCreatedForEachTypeOfOpenGeneric()
+    {
+        var config = new ResolverConfig().UseOpenGenericBinding();
+        config.Bind(typeof(GenericObject<>)).ToSelf().InContainerScope();
+
+        using var resolver = config.ToResolver();
+        using var child = resolver.CreateChildResolver();
+        var obj1 = child.Get<GenericObject<int>>();
+        var obj2 = child.Get<GenericObject<string>>();
+
+        Assert.IsType<GenericObject<int>>(obj1);
+        Assert.IsType<GenericObject<string>>(obj2);
+        Assert.Same(obj1, child.Get<GenericObject<int>>());
+        Assert.Same(obj2, child.Get<GenericObject<string>>());
+    }
+
+    [Fact]
+    public void ObjectInContainerScopeIsCreatedForEachKeyOfMatchAnyConstraint()
+    {
+        var config = new ResolverConfig();
+        config.Bind<SimpleObject>().ToSelf().InContainerScope().Constraint(MatchAnyConstraint.Instance);
+
+        using var resolver = config.ToResolver();
+        using var child = resolver.CreateChildResolver();
+        var obj1 = child.Get<SimpleObject>("key1");
+        var obj2 = child.Get<SimpleObject>("key2");
+
+        Assert.NotSame(obj1, obj2);
+        Assert.Same(obj1, child.Get<SimpleObject>("key1"));
+        Assert.Same(obj2, child.Get<SimpleObject>("key2"));
     }
 
     [Fact]
@@ -352,6 +426,11 @@ public sealed class ScopeTests
         {
             Dependency = dependency;
         }
+    }
+
+    public sealed class GenericObject<T>
+    {
+        public T Value { get; } = default!;
     }
 
     public sealed class DisposeTrackingObject : IDisposable

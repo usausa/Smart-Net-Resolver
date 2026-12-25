@@ -112,8 +112,9 @@ public sealed class EmitFactoryBuilderTests
     [Fact]
     public void ContainerScopedLeafIsPassedToInterfaceParameter()
     {
+        using var resolver = new ResolverConfig().ToResolver();
         var builder = new EmitFactoryBuilder();
-        var scoped = new ContainerScope().Create(null!, builder.CreateFactory(typeof(ValueObject).GetConstructors().Single(), [], [], []));
+        var scoped = new ContainerScope(resolver.Components).Create(null!, builder.CreateFactory(typeof(ValueObject).GetConstructors().Single(), [], [], []));
         var factory = builder.CreateFactory(typeof(ValueConsumer).GetConstructors().Single(), [scoped], [null], []);
 
         var obj = (ValueConsumer)factory(null!);
@@ -124,9 +125,10 @@ public sealed class EmitFactoryBuilderTests
     [Fact]
     public void ContainerScopedFactoriesAreStoredInInterfaceArray()
     {
+        using var resolver = new ResolverConfig().ToResolver();
         var builder = new EmitFactoryBuilder();
-        var leaf = new ContainerScope().Create(null!, builder.CreateFactory(typeof(ValueObject).GetConstructors().Single(), [], [], []));
-        var typed = new ContainerScope().Create(null!, Typed<ValueObject>(static _ => new DerivedValueObject()));
+        var leaf = new ContainerScope(resolver.Components).Create(null!, builder.CreateFactory(typeof(ValueObject).GetConstructors().Single(), [], [], []));
+        var typed = new ContainerScope(resolver.Components).Create(null!, Typed<ValueObject>(static _ => new DerivedValueObject()));
         var factory = builder.CreateArrayFactory(typeof(IValue), [leaf, typed]);
 
         var array = (IValue[])factory(null!);
@@ -137,7 +139,8 @@ public sealed class EmitFactoryBuilderTests
     [Fact]
     public void ContainerScopedFactoryOfUnrelatedTypeThrowsInvalidCastException()
     {
-        var scoped = new ContainerScope().Create(null!, Typed(static _ => new UnrelatedObject()));
+        using var resolver = new ResolverConfig().ToResolver();
+        var scoped = new ContainerScope(resolver.Components).Create(null!, Typed(static _ => new UnrelatedObject()));
         var factory = new EmitFactoryBuilder().CreateFactory(typeof(ValueConsumer).GetConstructors().Single(), [scoped], [null], []);
 
         Assert.Throws<InvalidCastException>(() => factory(null!));

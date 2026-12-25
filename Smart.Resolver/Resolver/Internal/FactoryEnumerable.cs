@@ -33,8 +33,9 @@ internal static class FactoryEnumerable
 
         public IEnumerator<T> GetEnumerator()
         {
-            index = 1;
-            return this;
+            var enumerator = index <= 0 ? this : new Enumerable<T>(resolver, factories);
+            enumerator.index = 1;
+            return enumerator;
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

@@ -20,6 +20,7 @@ public sealed class ResolverConfig : IResolverConfig, IBindingRoot
     public ResolverConfig()
     {
         Components.Add<DisposableStorage>();
+        Components.Add<ContainerIndexManager>();
         Components.Add<IKeySource, ResolveBySource>();
         Components.Add<IDelegateFactory>(DelegateFactory.Default);
         if (RuntimeFeature.IsDynamicCodeSupported && DelegateFactory.Default.IsCodegenRequired)

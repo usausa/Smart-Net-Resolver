@@ -156,6 +156,51 @@ public sealed class StandardResolverTests
     }
 
     [Fact]
+    public void AllObjectsAreEnumeratedInNestedLoop()
+    {
+        var config = new ResolverConfig();
+        config.Bind<IService>().To<Service1>().InSingletonScope();
+        config.Bind<IService>().To<Service2>().InSingletonScope();
+
+        using var resolver = config.ToResolver();
+        var objects = Enumerable.Repeat(resolver.GetAll<IService>(), 2).ToArray();
+
+        var pairs = new List<(Type, Type)>();
+        foreach (var x in objects[0])
+        {
+            foreach (var y in objects[1])
+            {
+                pairs.Add((x.GetType(), y.GetType()));
+            }
+        }
+
+        Assert.Equal(
+            [
+                (typeof(Service1), typeof(Service1)),
+                (typeof(Service1), typeof(Service2)),
+                (typeof(Service2), typeof(Service1)),
+                (typeof(Service2), typeof(Service2))
+            ],
+            pairs);
+    }
+
+    [Fact]
+    public void AllObjectsByTypeAreEnumeratedAtSameTime()
+    {
+        var config = new ResolverConfig();
+        config.Bind<IService>().To<Service1>().InSingletonScope();
+        config.Bind<IService>().To<Service2>().InSingletonScope();
+
+        using var resolver = config.ToResolver();
+        var objects = Enumerable.Repeat(resolver.GetAll(typeof(IService)), 2).ToArray();
+
+        var pairs = objects[0].Zip(objects[1]).ToArray();
+
+        Assert.Equal(2, pairs.Length);
+        Assert.All(pairs, static x => Assert.Same(x.First, x.Second));
+    }
+
+    [Fact]
     public void UseCaseForWebControllerAndService()
     {
         var config = new ResolverConfig();
