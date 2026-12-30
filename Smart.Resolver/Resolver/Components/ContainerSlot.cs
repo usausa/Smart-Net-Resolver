@@ -140,7 +140,7 @@ internal sealed class ContainerSlot
             finally
             {
                 entries.AsSpan().Clear();
-                nullEntries.AsSpan().Clear();
+                nullEntries?.AsSpan().Clear();
             }
         }
     }

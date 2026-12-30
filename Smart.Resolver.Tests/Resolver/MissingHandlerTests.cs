@@ -179,7 +179,7 @@ public sealed class MissingHandlerTests
         Assert.IsType<GenericObject<string>>(Assert.Single(resolver.Get<IEnumerable<IGenericObject<string>>>()));
     }
 
-    public interface IGenericObject<T>
+    public interface IGenericObject<out T>
     {
         T? Value { get; }
     }

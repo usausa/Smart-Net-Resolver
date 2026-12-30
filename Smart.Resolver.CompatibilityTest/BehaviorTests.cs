@@ -176,9 +176,11 @@ public abstract class BehaviorTests
     [InlineData(ServiceLifetime.Singleton)]
     public void LastOpenGenericViolatingConstraintThrowsException(ServiceLifetime lifetime)
     {
-        var services = new ServiceCollection();
-        services.Add(new ServiceDescriptor(typeof(IRepository<>), typeof(Repository<>), lifetime));
-        services.Add(new ServiceDescriptor(typeof(IRepository<>), typeof(StructRepository<>), lifetime));
+        var services = new ServiceCollection
+        {
+            new ServiceDescriptor(typeof(IRepository<>), typeof(Repository<>), lifetime),
+            new ServiceDescriptor(typeof(IRepository<>), typeof(StructRepository<>), lifetime)
+        };
         using var provider = (IDisposable)CreateServiceProvider(services);
         using var scope = ((IServiceProvider)provider).CreateScope();
 
@@ -465,7 +467,7 @@ public abstract class BehaviorTests
         }
     }
 
-    public interface IRepository<T>
+    public interface IRepository<out T>
     {
         T? Value { get; }
     }
