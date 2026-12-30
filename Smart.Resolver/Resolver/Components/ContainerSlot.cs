@@ -11,13 +11,11 @@ internal sealed class ContainerSlot
 
     private readonly Lock sync;
 
-    private readonly bool isRoot;
-
     private bool isDisposed;
 
     private object?[] entries;
 
-    private HashSet<int>? nullIndexes;
+    private bool[]? nullEntries;
 
     private List<IDisposable?>? disposables;
 
@@ -32,8 +30,9 @@ internal sealed class ContainerSlot
     public ContainerSlot(Lock sync)
     {
         this.sync = sync;
-        isRoot = true;
         entries = new object?[8];
+        disposables = [];
+        entryDisposables = disposables;
     }
 
     private ContainerSlot(bool isDisposed)
@@ -50,66 +49,64 @@ internal sealed class ContainerSlot
         lock (sync)
         {
             var entriesLocal = entries;
-            if ((uint)index < (uint)entriesLocal.Length)
+            if ((uint)index >= (uint)entriesLocal.Length)
             {
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entriesLocal), index) ?? Create(index, resolver, factory);
+                entriesLocal = Grow(index);
             }
-            else
+
+            var obj = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entriesLocal), index);
+            if (obj is null)
             {
-                if (isDisposed)
+                if ((nullEntries is not null) && ((uint)index < (uint)nullEntries.Length) && nullEntries[index])
                 {
-                    ThrowHelper.ThrowObjectDisposed();
+                    return null!;
                 }
 
-                Grow(index);
-
-                return Create(index, resolver, factory);
+                obj = factory(resolver);
+                entries[index] = obj;
+                AddEntryDisposable(index, obj);
             }
-        }
-    }
 
-    private void Grow(int index)
-    {
-        var newEntries = new object?[((index >> 3) << 3) + 8];
-        entries.AsSpan().CopyTo(newEntries);
-        entries = newEntries;
+            return obj;
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private object Create(int index, IResolver resolver, Func<IResolver, object?> factory)
+    private object?[] Grow(int index)
     {
-        if ((nullIndexes is not null) && nullIndexes.Contains(index))
+        if (isDisposed)
         {
-            return null!;
+            ThrowHelper.ThrowObjectDisposed();
         }
 
-        var obj = factory(resolver);
-        if (obj is null)
-        {
-            nullIndexes ??= [];
-            nullIndexes.Add(index);
-            return null!;
-        }
-
-        entries[index] = obj;
-        AddEntryDisposable(obj);
-        return obj;
+        var newEntries = new object?[((index >> 3) << 3) + 8];
+        entries.AsSpan().CopyTo(newEntries);
+        entries = newEntries;
+        return newEntries;
     }
 
-    private void AddEntryDisposable(object obj)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AddNullIndex(int index)
+    {
+        if ((nullEntries is null) || (nullEntries.Length < entries.Length))
+        {
+            Array.Resize(ref nullEntries, entries.Length);
+        }
+
+        nullEntries[index] = true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void AddEntryDisposable(int index, object? obj)
     {
         if (obj is IDisposable disposable)
         {
-            if (isRoot)
-            {
-                disposables ??= [];
-                disposables.Add(disposable);
-            }
-            else
-            {
-                entryDisposables ??= [];
-                entryDisposables.Add(disposable);
-            }
+            entryDisposables ??= [];
+            entryDisposables.Add(disposable);
+        }
+        else if (obj is null)
+        {
+            AddNullIndex(index);
         }
     }
 
@@ -133,12 +130,6 @@ internal sealed class ContainerSlot
 
     public void Clear()
     {
-        if (isRoot)
-        {
-            ClearRoot();
-            return;
-        }
-
         lock (sync)
         {
             try
@@ -149,18 +140,19 @@ internal sealed class ContainerSlot
             finally
             {
                 entries.AsSpan().Clear();
-                nullIndexes?.Clear();
+                nullEntries.AsSpan().Clear();
             }
         }
     }
 
-    private void ClearRoot()
+    public void ClearRoot()
     {
         List<IDisposable?>? list;
         lock (sync)
         {
             list = disposables;
             disposables = null;
+            entryDisposables = null;
             entries = [];
             isDisposed = true;
         }

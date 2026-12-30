@@ -99,6 +99,30 @@ public sealed class RootScopeTests
         }
     }
 
+    [Fact]
+    public void ManyContainerScopedFactoriesReturningNullAreCalledOnce()
+    {
+        var count = 0;
+        var config = new ResolverConfig();
+        for (var i = 0; i < 20; i++)
+        {
+            config.Bind<ScopedObject>().ToMethod(_ =>
+            {
+                count++;
+                return null!;
+            }).InContainerScope().Keyed(i);
+        }
+
+        using var resolver = config.ToResolver();
+        using var child = resolver.CreateChildResolver();
+        for (var i = 0; i < 40; i++)
+        {
+            Assert.Null(child.Get<ScopedObject>(i % 20));
+        }
+
+        Assert.Equal(20, count);
+    }
+
     public sealed class ScopedObject : IDisposable
     {
         public bool Disposed { get; private set; }

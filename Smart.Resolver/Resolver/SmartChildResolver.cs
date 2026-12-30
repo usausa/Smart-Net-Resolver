@@ -52,9 +52,13 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
 
         var current = slot;
         slot = ContainerSlot.Disposed;
-        current.Clear();
-        if (!isRoot)
+        if (isRoot)
         {
+            current.ClearRoot();
+        }
+        else
+        {
+            current.Clear();
             pool ??= current;
         }
     }
