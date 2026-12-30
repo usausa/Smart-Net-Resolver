@@ -15,8 +15,6 @@ internal sealed class ContainerSlot
 
     private object?[] entries;
 
-    private bool[]? nullEntries;
-
     private List<IDisposable?>? disposables;
 
     private List<IDisposable?>? entryDisposables;
@@ -57,14 +55,12 @@ internal sealed class ContainerSlot
             var obj = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entriesLocal), index);
             if (obj is null)
             {
-                if ((nullEntries is not null) && ((uint)index < (uint)nullEntries.Length) && nullEntries[index])
-                {
-                    return null!;
-                }
-
                 obj = factory(resolver);
-                entries[index] = obj;
-                AddEntryDisposable(index, obj);
+                AddEntry(index, obj);
+            }
+            else if (ReferenceEquals(obj, this))
+            {
+                return null!;
             }
 
             return obj;
@@ -85,28 +81,14 @@ internal sealed class ContainerSlot
         return newEntries;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AddNullIndex(int index)
-    {
-        if ((nullEntries is null) || (nullEntries.Length < entries.Length))
-        {
-            Array.Resize(ref nullEntries, entries.Length);
-        }
-
-        nullEntries[index] = true;
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AddEntryDisposable(int index, object? obj)
+    private void AddEntry(int index, object? obj)
     {
+        entries[index] = obj ?? this;
         if (obj is IDisposable disposable)
         {
             entryDisposables ??= [];
             entryDisposables.Add(disposable);
-        }
-        else if (obj is null)
-        {
-            AddNullIndex(index);
         }
     }
 
@@ -140,7 +122,6 @@ internal sealed class ContainerSlot
             finally
             {
                 entries.AsSpan().Clear();
-                nullEntries?.AsSpan().Clear();
             }
         }
     }
