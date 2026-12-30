@@ -52,7 +52,7 @@ var controller = resolver.Get<Controller>();
 
 | Package | Note  |
 |-|-|
-| [![NuGet Badge](https://img.shields.io/nuget/v/Usa.Smart.Resolver.svg)](https://www.nuget.org/packages/Usa.Smart.Resolver/) | Core libyrary  |
+| [![NuGet Badge](https://img.shields.io/nuget/v/Usa.Smart.Resolver.svg)](https://www.nuget.org/packages/Usa.Smart.Resolver/) | Core library  |
 | [![NuGet Badge](https://img.shields.io/nuget/v/Usa.Smart.Resolver.Extensions.DependencyInjection.svg)](https://www.nuget.org/packages/Usa.Smart.Resolver.Extensions.DependencyInjection/) | Microsoft.Extensions.DependencyInjection integration |
 | [![NuGet Badge](https://img.shields.io/nuget/v/Usa.Smart.Resolver.Extensions.Configuration.svg)](https://www.nuget.org/packages/Usa.Smart.Resolver.Extensions.Configuration/) | Configuration extension |
 
@@ -97,6 +97,17 @@ config.Bind<Messenger>().ToConstant(Messenger.Default);
 * WithPropertyValue
 * WithMetadata
 
+## Resolve
+
+```csharp
+// Returns null if the type is not registered
+var service = resolver.Get<IService>();
+
+if (resolver.TryGet<IService>(out var result))
+{
+}
+```
+
 ## Scope
 
 Supported scope.
@@ -137,7 +148,7 @@ config.Bind<ScopeObject>().ToSelf().InContainerScope();
 * You can create a custom scope
 
 ```csharp
-config.Bind<CustomeScopeObject>().ToSelf().InScope(new CustomeScope());
+config.Bind<CustomScopeObject>().ToSelf().InScope(_ => new CustomScope());
 ```
 
 ## Attribute
@@ -155,7 +166,7 @@ public sealed class Child
 
 public sealed class Parent
 {
-    pulbic Child Child { get; }
+    public Child Child { get; }
 
     public Parent([ResolveBy("foo")] Child child)
     {
@@ -198,16 +209,16 @@ public sealed class HasPropertyObject
 Set constructor argument or property value.
 
 ```csharp
-public sealed class Sceduler
+public sealed class Scheduler
 {
-    public Sceduler(ITimer timer, int timeout)
+    public Scheduler(ITimer timer, int timeout)
     {
     }
 }
 
 // Usage
 config.Bind<ITimer>().To<Timer>().InSingletonScope();
-config.Bind<Sceduler>().ToSelf().InSingletonScope().WithConstructorArgument("timeout", 30);
+config.Bind<Scheduler>().ToSelf().InSingletonScope().WithConstructorArgument("timeout", 30);
 ```
 
 ## ResolverOption
@@ -223,17 +234,27 @@ config.UseOption(new ResolverOption { DisposalTracking = true });
 * Created IDisposable instances are disposed by the owning resolver or child container in reverse creation order
 * Only bindings that can produce IDisposable are affected
 
+### RootScope
+
+* `SmartResolver.RootScope` is created as the root container, and disposed with the resolver
+* Singletons resolve container scoped dependencies from it, instead of owning a separate instance
+
 ## Configuration
 
-StandardResolver is constructed from sub-components. Change the sub-components in ResolverConfig, can be customized StandardResolver.
+SmartResolver is constructed from sub-components, and can be customized by changing the sub-components in ResolverConfig.
 
 ```csharp
 // Add custom processor to pipeline
 public sealed class CustomInitializeProcessor : IProcessor
 {
-    public void Initialize(object instance)
+    public int Order => 0;
+
+    public Action<IResolver, object>? CreateProcessor(Type type)
     {
-...
+        return static (resolver, instance) =>
+        {
+            // Initialize instance
+        };
     }
 }
 
@@ -241,7 +262,7 @@ config.UseProcessor<CustomInitializeProcessor>();
 ```
 
 ```csharp
-// Add custome scope
+// Add custom scope
 public sealed class CustomScope : IScope
 {
     private static readonly ThreadLocal<Dictionary<CustomScope, object>> Cache = new(() => []);
@@ -258,21 +279,20 @@ public sealed class CustomScope : IScope
     {
         return r =>
         {
-            if (Cache.Value.TryGetValue(this, out var value))
+            if (Cache.Value!.TryGetValue(this, out var value))
             {
                 return value;
             }
 
             value = factory(r);
-            Cache.Value[this] = value;
+            Cache.Value![this] = value;
 
             return value;
         };
     }
 }
 
-config.Components.Add<CustomScopeStorage>();
-config.Bind<SimpleObject>().ToSelf().InScope(new CustomScope());
+config.Bind<SimpleObject>().ToSelf().InScope(_ => new CustomScope());
 ```
 
 ## Integration
@@ -283,41 +303,20 @@ See the sample project for details.
 
 See [Smart.Resolver.CompatibilityTest](Smart.Resolver.CompatibilityTest/README.md).
 
-### ASP.NET Core 3.1
+### ASP.NET Core
 
 ```csharp
-public static class Program
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseServiceProviderFactory(new SmartServiceProviderFactory());
+builder.Host.ConfigureContainer<ResolverConfig>(config =>
 {
-    public static void Main(string[] args)
-    {
-        CreateHostBuilder(args).Build().Run();
-    }
+    // Add component
+});
 
-    public static IHostBuilder CreateHostBuilder(string[] args) =>
-        Host.CreateDefaultBuilder(args)
-            .UseServiceProviderFactory(new SmartServiceProviderFactory())
-            .ConfigureWebHostDefaults(webBuilder =>
-            {
-                webBuilder.UseStartup<Startup>();
-            });
-}
-```
+builder.Services.AddControllersWithViews();
 
-```csharp
-public sealed class Startup
-{
-...
-    public void ConfigureServices(IServiceCollection services)
-    {
-        services.AddMvc();
-    }
-
-    public void ConfigureContainer(ResolverConfig config)
-    {
-        // Add component
-    }
-...
-}
+var app = builder.Build();
 ```
 
 ### Generic Host
@@ -391,14 +390,14 @@ config.LoadDefinition(definition);
 
 ## Other
 
-Ohter topics.
+Other topics.
 
 ### IInitializable
 
-If the class implements Initializable, Initialized called after construct.
+If the class implements IInitializable, Initialize is called after construct.
 
 ```csharp
-protected class InitializableObject : IInitializable
+public sealed class InitializableObject : IInitializable
 {
     public bool Initialized { get; private set; }
 
@@ -409,6 +408,7 @@ protected class InitializableObject : IInitializable
 }
 
 // Usage
+config.UseInitializeProcessor();
 config.Bind<InitializableObject>().ToSelf().InSingletonScope();
 
 var obj = resolver.Get<InitializableObject>();
@@ -424,48 +424,25 @@ If custom constraints want is as follows:
 // Create IConstraint implement
 public sealed class HasMetadataConstraint : IConstraint
 {
-    public string Key { get; }
-
-    public HasMetadataConstraint(string key)
+    public bool Match(BindingMetadata metadata, object? key)
     {
-        Key = key;
-    }
-
-    public bool Match(IBindingMetadata metadata)
-    {
-        return metadata.Has(Key);
-    }
-}
-
-// Create ConstraintAttribute derived class
-public sealed class HasMetadataAttribute : ConstraintAttribute
-{
-    public string Key { get; }
-
-    public HasMetadataAttribute(string key)
-    {
-        Key = key;
-    }
-
-    public override IConstraint CreateConstraint()
-    {
-        return new HasMetadataConstraint(Key);
+        return (key is string name) && metadata.Has(name);
     }
 }
 
 // Usage
 public sealed class Parent
 {
-    pulbic Child Child { get; }
+    public Child Child { get; }
 
-    public Parent([HasMetadata("hoge")] Child child)
+    public Parent([ResolveBy("hoge")] Child child)
     {
         Child = child;
     }
 }
 
 config.Bind<Child>().ToSelf().InSingletonScope();
-config.Bind<Child>().ToSelf().InSingletonScope().WithMetadata("hoge", null);
+config.Bind<Child>().ToSelf().InSingletonScope().Constraint(new HasMetadataConstraint()).WithMetadata("hoge", null);
 config.Bind<Parent>().ToSelf();
 ```
 
@@ -497,4 +474,3 @@ IterationCount=15  LaunchCount=6  WarmupCount=10
 
 * AOP( ﾟдﾟ)､ﾍﾟｯ
 * Method Injection (I don't need but it is possible to cope)
-* Circular reference detection (Your design bug)
