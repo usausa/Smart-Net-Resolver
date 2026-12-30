@@ -17,7 +17,8 @@ internal sealed class FromKeyedServicesSource : IKeySource
             return null;
         }
 
-        return ((FromKeyedServicesAttribute)attributes[0]).Key ?? InheritKeyMarker.Instance;
+        var attribute = (FromKeyedServicesAttribute)attributes[0];
+        return attribute.LookupMode == ServiceKeyLookupMode.InheritKey ? InheritKeyMarker.Instance : attribute.Key;
     }
 }
 #pragma warning restore CA1812

@@ -42,13 +42,21 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 
     public ComponentContainer Components { get; }
 
+    public SmartChildResolver? RootScope { get; }
+
     public SmartResolver(IResolverConfig config)
     {
         Components = config.CreateComponentContainer();
 
         injectors = Components.GetAll<IInjector>().ToArray();
         handlers = Components.GetAll<IMissingHandler>().ToArray();
-        trackDisposables = Components.GetAll<ResolverOption>().Any(static x => x.DisposalTracking);
+
+        var options = Components.GetAll<ResolverOption>().ToArray();
+        trackDisposables = options.Any(static x => x.DisposalTracking);
+        if (options.Any(static x => x.RootScope))
+        {
+            RootScope = new SmartChildResolver(this, sync);
+        }
 
         var order = 0;
         var tableEntries = new Dictionary<Type, List<Binding>>();
@@ -91,18 +99,25 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 
         try
         {
-            var list = disposables;
-            if (list is not null)
-            {
-                lock (list)
-                {
-                    DisposableHelper.DisposeDistinct(list);
-                }
-            }
+            RootScope?.Dispose();
         }
         finally
         {
-            Components.Dispose();
+            try
+            {
+                var list = disposables;
+                if (list is not null)
+                {
+                    lock (list)
+                    {
+                        DisposableHelper.DisposeDistinct(list);
+                    }
+                }
+            }
+            finally
+            {
+                Components.Dispose();
+            }
         }
     }
 
@@ -399,7 +414,7 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
             foreach (var binding in filtered)
             {
                 // Skip the optional binding that cannot create the instance
-                var factory = binding.Provider.CreateFactory(this, binding, key);
+                var factory = binding.Provider.CreateFactory(this, binding, useConstraint ? binding.Constraint!.ResolveKey(key) : null);
                 if (factory is null)
                 {
                     continue;
@@ -407,13 +422,13 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
 
                 var scope = useConstraint && binding.Constraint!.IsMultiKey ? binding.Scope?.Copy(Components) : binding.Scope;
 
-                var scopeResolver = binding.Scope is SingletonScope ? this : resolver;
+                var scopeResolver = binding.Scope is SingletonScope ? RootScope ?? (IResolver)this : resolver;
                 bindingList.Add(binding);
                 factoryList.Add(trackDisposables
                     ? CreateTrackedFactory(binding, factory, scope, scopeResolver)
                     : scope is null ? factory : scope.Create(scopeResolver, factory));
 
-                if (!useConstraint || !binding.Constraint!.IsMultiKey)
+                if (IsMultiple(binding, useConstraint))
                 {
                     multipleCount++;
                 }
@@ -434,7 +449,7 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
                 var index = 0;
                 for (var i = 0; i < targets.Length; i++)
                 {
-                    if (!targets[i].Constraint!.IsMultiKey)
+                    if (IsMultiple(targets[i], useConstraint))
                     {
                         multiple[index] = factories[i];
                         index++;
@@ -442,16 +457,15 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
                 }
             }
 
-            var singleIndex = targets.Length - 1;
-            if (closed is not null)
+            var singleIndex = 0;
+            var singlePriority = -1;
+            for (var i = 0; i < targets.Length; i++)
             {
-                for (var i = targets.Length - 1; i >= 0; i--)
+                var priority = GetPriority(targets[i], closed, useConstraint);
+                if (priority >= singlePriority)
                 {
-                    if (Array.IndexOf(closed, targets[i]) >= 0)
-                    {
-                        singleIndex = i;
-                        break;
-                    }
+                    singleIndex = i;
+                    singlePriority = priority;
                 }
             }
 
@@ -465,6 +479,15 @@ public sealed class SmartResolver : IResolver, IKernel, IDisposableTracker
         {
             creatingEntries.RemoveAt(creatingEntries.Count - 1);
         }
+    }
+
+    private static bool IsMultiple(Binding binding, bool useConstraint) =>
+        (binding.Provider is not InvalidProvider) && (!useConstraint || !binding.Constraint!.IsMultiKey);
+
+    private static int GetPriority(Binding binding, Binding[]? closed, bool useConstraint)
+    {
+        var priority = (closed is not null) && (Array.IndexOf(closed, binding) >= 0) ? 2 : 0;
+        return useConstraint && binding.Constraint!.IsMultiKey ? priority : priority + 1;
     }
 
     private static Func<IResolver, object> CreateTrackedFactory(Binding binding, Func<IResolver, object> factory, IScope? scope, IResolver scopeResolver)

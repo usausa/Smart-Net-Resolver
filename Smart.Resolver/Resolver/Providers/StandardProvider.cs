@@ -75,12 +75,13 @@ public sealed class StandardProvider : IProvider
                     continue;
                 }
 
-                if (ReferenceEquals(parameter.ResolveBy, ServiceKeyMarker.Instance))
+                var isServiceKey = ReferenceEquals(parameter.ResolveBy, ServiceKeyMarker.Instance);
+                if (isServiceKey && (key is not null))
                 {
-                    if (!IsKeyAssignable(pi.ParameterType, key))
+                    if ((pi.ParameterType != typeof(object)) && (pi.ParameterType != key.GetType()))
                     {
-                        match = false;
-                        break;
+                        throw new InvalidOperationException(
+                            String.Format(CultureInfo.InvariantCulture, "Key type unmatched. type = {0}, parameter = {1}, key = {2}", TargetType.Name, pi.Name, key));
                     }
 
                     argumentFactories.Add(_ => key);
@@ -88,7 +89,7 @@ public sealed class StandardProvider : IProvider
                     continue;
                 }
 
-                var resolveBy = ReferenceEquals(parameter.ResolveBy, InheritKeyMarker.Instance) ? key : parameter.ResolveBy;
+                var resolveBy = isServiceKey || ReferenceEquals(parameter.ResolveBy, InheritKeyMarker.Instance) ? key : parameter.ResolveBy;
 
                 // Resolve
                 if (kernel.TryResolveFactory(pi.ParameterType, resolveBy, out var factory))
@@ -112,8 +113,9 @@ public sealed class StandardProvider : IProvider
                 // DefaultValue
                 if (pi.HasDefaultValue)
                 {
-                    argumentFactories.Add(_ => pi.DefaultValue);
-                    argumentConstants.Add(null);
+                    var defaultValue = GetDefaultValue(pi);
+                    argumentFactories.Add(_ => defaultValue);
+                    argumentConstants.Add(defaultValue);
                     continue;
                 }
 
@@ -141,14 +143,16 @@ public sealed class StandardProvider : IProvider
     // Helpers
     //--------------------------------------------------------------------------------
 
-    private static bool IsKeyAssignable(Type parameterType, object? key)
+    private static object? GetDefaultValue(ParameterInfo parameter)
     {
-        if (key is not null)
+        var value = parameter.DefaultValue;
+        if (value is null)
         {
-            return parameterType.IsInstanceOfType(key);
+            return parameter.ParameterType.GetDefaultValue();
         }
 
-        return !parameterType.IsValueType || (Nullable.GetUnderlyingType(parameterType) is not null);
+        var underlyingType = Nullable.GetUnderlyingType(parameter.ParameterType);
+        return underlyingType is { IsEnum: true } ? Enum.ToObject(underlyingType, value) : value;
     }
 
     private ConstructorMetadata[] CreateConstructorMetadata()

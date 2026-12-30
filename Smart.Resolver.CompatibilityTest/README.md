@@ -2,13 +2,15 @@
 
 Verifies the `Smart.Resolver.Extensions.DependencyInjection` adapter against the official
 `Microsoft.Extensions.DependencyInjection` specification suite
-(`Microsoft.Extensions.DependencyInjection.Specification.Tests`, 10.0.10).
+(`Microsoft.Extensions.DependencyInjection.Specification.Tests`, 11.0.1).
 
 ```
 dotnet test Smart.Resolver.CompatibilityTest/Smart.Resolver.CompatibilityTest.csproj
 ```
 
-All 143 specs pass. This document records *how* each part of the M.E.DependencyInjection
+All 143 specs pass, with the default configuration and with `ReflectionFactoryBuilder`, which
+is used on Native AOT. `BehaviorTests` compares behaviour the specs do not cover by running the
+same tests on `ServiceProvider`. This document records *how* each part of the M.E.DependencyInjection
 contract is satisfied, since most of it is expressed through Smart.Resolver's own
 extension points rather than through code that knows about M.E.DependencyInjection.
 
@@ -22,9 +24,12 @@ cached delegate a resolution actually runs is unaffected.
 to `ContainerScope`, `Transient` to no scope at all. `IServiceScope` is a child resolver,
 whose `ContainerSlot` already caches and disposes container-scoped instances.
 
-Singletons resolve their dependencies against the root resolver regardless of which scope
-first materialised the entry, so a singleton never captures a child resolver that outlives
-it (`SmartResolver.CreateFactoryEntry`).
+Singletons resolve their dependencies against the root scope (the root resolver when
+`RootScope` is off) regardless of which scope first materialised the entry, so a singleton
+never captures a child resolver that it outlives (`SmartResolver.CreateFactoryEntry`), and its
+scoped dependencies are the instances the root provider returns.
+
+A scoped factory that returns null is called once per scope.
 
 ## Enumerable resolution
 
@@ -38,13 +43,14 @@ are the same instance when the lifetime says they should be.
 
 ## Open generics
 
-Open generic registrations go through `OpenGenericMissingHandler`. A closed type that
-violates the implementation's generic constraints is skipped rather than failing the
-resolution, which the handler detects by catching the `ArgumentException` that
-`MakeGenericType` raises.
+Open generic registrations go through `OpenGenericMissingHandler`. When the closed type
+violates the implementation's generic constraints, the handler returns a binding with
+`InvalidProvider`, which holds the `ArgumentException` that `MakeGenericType` raised. It is
+dropped from enumerations, and a single resolution that selects it throws the exception.
 
 For a single resolution a closed registration wins over one produced from an open generic,
-and the last matching registration wins within each group.
+and the last matching registration wins within each group. In keyed resolution, within each
+group, a registration with the same key wins over an `AnyKey` registration.
 
 ## Keyed services
 
@@ -60,6 +66,9 @@ provided by `IConstraint.IsMultiKey`:
 - an `AnyKey` registration must be excluded from enumerations, so it is dropped from the
   entry's `Multiple` array while remaining available for single resolution
 
+`IConstraint.ResolveKey` gives the key passed to the provider. `MediKeyConstraint` returns the
+registered key, so that the elements of an `AnyKey` enumeration receive their own keys.
+
 Querying with `AnyKey` is enumeration-only; a single resolution throws, which the adapter
 raises in `GetKeyedService`.
 
@@ -70,8 +79,9 @@ keyed request finds the matching elements.
 `[ServiceKey]` and parameterless `[FromKeyedServices]` are resolved by two sentinel markers
 that `StandardProvider` recognises while building a constructor: `ServiceKeyMarker` bakes the
 key in as a constant, and `InheritKeyMarker` resolves the parameter with the key of the
-service being constructed. A key that is not assignable to the `[ServiceKey]` parameter makes
-that constructor unusable, which surfaces as the `InvalidOperationException` the spec expects.
+service being constructed. The `[ServiceKey]` parameter must be `object` or the type of the
+key, otherwise `InvalidOperationException` is thrown. Without a key, the attribute is ignored.
+`[FromKeyedServices(null)]` resolves the service registered without a key.
 
 ## Injected IServiceProvider
 
@@ -84,9 +94,8 @@ resolver's own keyed API (`TryGet(type, key)`), including the null-key equivalen
 
 The view is bound `InContainerScope`, so each scope caches one view in its own slot: every
 injection within a scope receives the same instance and allocates nothing after the first.
-A singleton's dependencies materialise once while its factory is built, so a singleton
-receives one view for its lifetime. No association is stored anywhere - the core resolver
-carries no reference to any adapter object. The core's own default binding remains a
+A singleton receives the view of the root scope. No association is stored anywhere - the core
+resolver carries no reference to any adapter object. The core's own default binding remains a
 constant root resolver, which resolves without a delegate call.
 
 ## Service queries
@@ -111,8 +120,7 @@ public sealed class SmartServiceProviderOption
 }
 ```
 
-Only `DisposalTracking` means anything to the resolver, so the factory passes that one down
-as the core's own `ResolverOption`; `RootScope` is decided by the adapter alone.
+The factory passes both down as the core's own `ResolverOption`.
 
 `DisposalTracking` makes the owning resolver or scope dispose what it created, in reverse
 creation order. Only bindings that can produce an `IDisposable` are wrapped: `IProvider`
@@ -129,7 +137,10 @@ ownership is simply never tracked, so nothing is disposed twice.
 
 `RootScope` makes the root provider behave as the root scope, so scoped services resolved
 from it are cached once instead of being created per call. It is implemented by resolving
-through a dedicated child resolver, and the two shapes are separate types
+through `SmartResolver.RootScope`, a child resolver that the resolver owns. Its slot shares the
+lock of the resolver, because a singleton is created in the lock and may create a scoped
+instance of the root scope. Everything the root scope creates, singletons included, is disposed
+in one reverse creation order. The two shapes are separate types
 (`SmartServiceProvider`, `SmartRootScopeServiceProvider`) so that neither carries a branch
 for the other.
 
@@ -138,6 +149,9 @@ ownership rule.
 
 ## Behaviour outside the spec
 
-- Within one scope, tracked transients are disposed in reverse creation order first, then
-  container-scoped instances; no order is defined between the two groups.
+- Within one scope other than the root scope, tracked transients are disposed in reverse
+  creation order first, then container-scoped instances; no order is defined between the two
+  groups.
+- There is no equivalent of `ValidateScopes`. A scoped service resolved by a singleton is the
+  instance of the root scope.
 - Types implementing only `IAsyncDisposable` are not tracked.

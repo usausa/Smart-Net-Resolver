@@ -5,6 +5,7 @@ using BenchmarkDotNet.Attributes;
 using Smart.Reflection;
 using Smart.Resolver;
 using Smart.Resolver.Benchmark.Classes;
+using Smart.Resolver.Builders;
 
 #pragma warning disable CA2263
 [Config(typeof(BenchmarkConfig))]
@@ -15,8 +16,9 @@ public class SmartUseReflectionBenchmark
     [GlobalSetup]
     public void Setup()
     {
-        DelegateFactory.Default.ConfigureSafe();
         var config = new ResolverConfig();
+        config.UseDelegateFactory(ReflectionDelegateFactory.Default);
+        config.UseFactoryBuilder<ReflectionFactoryBuilder>();
         config.UseOpenGenericBinding();
         config.UseArrayBinding();
 

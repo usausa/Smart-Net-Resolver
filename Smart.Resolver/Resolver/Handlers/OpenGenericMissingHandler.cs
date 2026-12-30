@@ -40,8 +40,12 @@ public sealed class OpenGenericMissingHandler : IMissingHandler
             {
                 implementationType = b.Provider.TargetType.MakeGenericType(type.GenericTypeArguments);
             }
-            catch (ArgumentException)
+            catch (ArgumentException ex)
             {
+                bindings.Add(new Binding(type, new InvalidProvider(type, ex), null, b.Constraint, b.Metadata, null, null)
+                {
+                    Order = b.Order
+                });
                 continue;
             }
 

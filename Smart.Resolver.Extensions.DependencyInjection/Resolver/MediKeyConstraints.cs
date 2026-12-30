@@ -16,6 +16,8 @@ internal sealed class MediKeyConstraint : IConstraint
 
     public bool Match(BindingMetadata metadata, object? key) =>
         ReferenceEquals(key, KeyedService.AnyKey) || serviceKey.Equals(key);
+
+    public object ResolveKey(object? key) => serviceKey;
 }
 
 internal sealed class MediAnyKeyConstraint : IConstraint

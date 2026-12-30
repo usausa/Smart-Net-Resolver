@@ -4,6 +4,7 @@ using Smart.Resolver.Attributes;
 using Smart.Resolver.Bindings;
 using Smart.Resolver.Constraints;
 using Smart.Resolver.Mocks;
+using Smart.Resolver.Providers;
 
 #pragma warning disable CA2263
 public sealed class ConstraintTests
@@ -101,6 +102,45 @@ public sealed class ConstraintTests
         var hoge = resolver.Get(typeof(SimpleObject), "hoge");
 
         Assert.Same(obj.SimpleObject, hoge);
+    }
+
+    [Fact]
+    public void KeyResolvedByConstraintIsPassedToProvider()
+    {
+        var config = new ResolverConfig();
+        config.Bind<KeyObject>().ToProvider(static _ => new KeyProvider()).Constraint(new UpperKeyConstraint());
+        config.Bind<KeyObject>().ToProvider(static _ => new KeyProvider()).Keyed("bar");
+
+        using var resolver = config.ToResolver();
+
+        Assert.Equal("FOO", resolver.Get<KeyObject>("foo").Key);
+        Assert.Equal("bar", resolver.Get<KeyObject>("bar").Key);
+    }
+
+    public sealed class UpperKeyConstraint : IConstraint
+    {
+        public bool Match(BindingMetadata metadata, object? key) => key is "foo";
+
+        public object? ResolveKey(object? key) => ((string?)key)?.ToUpperInvariant();
+    }
+
+    public sealed class KeyProvider : IProvider
+    {
+        public Type TargetType => typeof(KeyObject);
+
+        public DisposalTracking DisposalTracking => DisposalTracking.Never;
+
+        public Func<IResolver, object> CreateFactory(IKernel kernel, Binding binding, object? key) => _ => new KeyObject(key);
+    }
+
+    public sealed class KeyObject
+    {
+        public object? Key { get; }
+
+        public KeyObject(object? key)
+        {
+            Key = key;
+        }
     }
 
     public sealed class HasMetadataConstraint : IConstraint

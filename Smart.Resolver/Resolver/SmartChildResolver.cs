@@ -13,6 +13,8 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
 
     private readonly SmartResolver resolver;
 
+    private readonly bool isRoot;
+
     private ContainerSlot slot;
 
     private int disposed;
@@ -34,6 +36,13 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
         }
     }
 
+    internal SmartChildResolver(SmartResolver resolver, Lock sync)
+    {
+        this.resolver = resolver;
+        isRoot = true;
+        slot = new ContainerSlot(sync);
+    }
+
     public void Dispose()
     {
         if (Interlocked.CompareExchange(ref disposed, 1, 0) == 1)
@@ -44,7 +53,10 @@ public sealed class SmartChildResolver : IResolver, IContainer, IDisposableTrack
         var current = slot;
         slot = ContainerSlot.Disposed;
         current.Clear();
-        pool ??= current;
+        if (!isRoot)
+        {
+            pool ??= current;
+        }
     }
 
     void IDisposableTracker.TrackDisposable(IDisposable disposable) => slot.AddDisposable(disposable);

@@ -10,22 +10,15 @@ internal sealed class SmartRootScopeServiceProvider : IKeyedServiceProvider, IDi
 
     private readonly SmartChildResolver rootScope;
 
-    public SmartRootScopeServiceProvider(SmartResolver resolver)
+    public SmartRootScopeServiceProvider(SmartResolver resolver, SmartChildResolver rootScope)
     {
         this.resolver = resolver;
-        rootScope = resolver.CreateChildResolver();
+        this.rootScope = rootScope;
     }
 
     public void Dispose()
     {
-        try
-        {
-            rootScope.Dispose();
-        }
-        finally
-        {
-            resolver.Dispose();
-        }
+        resolver.Dispose();
     }
 
     public object GetService(Type serviceType)

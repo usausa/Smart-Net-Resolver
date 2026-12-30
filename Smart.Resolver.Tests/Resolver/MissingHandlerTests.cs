@@ -163,6 +163,38 @@ public sealed class MissingHandlerTests
         Assert.Throws<InvalidOperationException>(resolver.Get<NoPublicConstructorObject>);
     }
 
+    [Fact]
+    public void LastOpenGenericViolatingConstraintThrowsException()
+    {
+        var config = new ResolverConfig().UseOpenGenericBinding().UseArrayBinding();
+        config.Bind(typeof(IGenericObject<>)).To(typeof(GenericObject<>)).InSingletonScope();
+        config.Bind(typeof(IGenericObject<>)).To(typeof(StructGenericObject<>)).InSingletonScope();
+
+        using var resolver = config.ToResolver();
+
+        Assert.True(resolver.CanGet<IGenericObject<string>>());
+        Assert.Throws<ArgumentException>(resolver.Get<IGenericObject<string>>);
+        Assert.IsType<StructGenericObject<int>>(resolver.Get<IGenericObject<int>>());
+        Assert.IsType<GenericObject<string>>(Assert.Single(resolver.GetAll<IGenericObject<string>>()));
+        Assert.IsType<GenericObject<string>>(Assert.Single(resolver.Get<IEnumerable<IGenericObject<string>>>()));
+    }
+
+    public interface IGenericObject<T>
+    {
+        T? Value { get; }
+    }
+
+    public sealed class GenericObject<T> : IGenericObject<T>
+    {
+        public T? Value => default;
+    }
+
+    public sealed class StructGenericObject<T> : IGenericObject<T>
+        where T : struct
+    {
+        public T Value => default;
+    }
+
     // ReSharper disable once ClassCannotBeInstantiated
     public sealed class NoPublicConstructorObject
     {
